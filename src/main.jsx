@@ -38,15 +38,18 @@ function clamp(n, min, max) {
   return Math.min(max, Math.max(min, n));
 }
 
-function linearDefaultOdds(count) {
-  const power = 2; // steeper than linear: rank 1 gets 1x, rank 2 gets 4x, ..., rank N gets N²x
-  const weights = Array.from({ length: count }, (_, i) => (i + 1) ** power);
+function defaultOddsForRank(rank, count) {
+  const weights = Array.from({ length: count }, (_, i) => (i + 1) ** 2);
   const total = weights.reduce((a, b) => a + b, 0);
-  return weights.map((w) => (w / total) * 100);
+  return ((Math.max(1, Math.min(count, Number(rank) || 1)) ** 2) / total) * 100;
+}
+
+function defaultOddsByRank(count) {
+  return Array.from({ length: count }, (_, i) => defaultOddsForRank(i + 1, count));
 }
 
 function makeTeams(count) {
-  const defaults = linearDefaultOdds(count);
+  const defaults = defaultOddsByRank(count);
   return Array.from({ length: count }, (_, i) => ({
     id: crypto.randomUUID(),
     rank: i + 1,
@@ -141,10 +144,9 @@ function App() {
     setTeams((current) => {
       const next = current.map((t) => (t.id === id ? { ...t, ...patch } : t));
       if (Object.prototype.hasOwnProperty.call(patch, 'rank')) {
-        const sorted = [...next].sort((a, b) => Number(a.rank) - Number(b.rank));
-        const defaults = linearDefaultOdds(next.length);
-        const defaultByRank = new Map(sorted.map((t, i) => [Number(t.rank), defaults[i]]));
-        return next.map((t) => t.customOdds ? t : { ...t, odds: Number((defaultByRank.get(Number(t.rank)) || 0).toFixed(3)) });
+        return next.map((t) => t.customOdds
+          ? t
+          : { ...t, odds: Number(defaultOddsForRank(t.rank, next.length).toFixed(3)) });
       }
       return next;
     });
@@ -154,28 +156,40 @@ function App() {
     next = clamp(Number(next), 2, 32);
     setTeamCount(next);
     setTeams((current) => {
-      const defaults = linearDefaultOdds(next);
-      return Array.from({ length: next }, (_, i) => {
-        const existing = current[i];
-        if (existing) {
-          return existing.customOdds
-            ? { ...existing, rank: i + 1 }
-            : { ...existing, rank: i + 1, odds: Number(defaults[i].toFixed(3)), customOdds: false };
+      const kept = current
+        .filter((t) => Number(t.rank) >= 1 && Number(t.rank) <= next)
+        .sort((a, b) => Number(a.rank) - Number(b.rank));
+
+      const usedRanks = new Set(kept.map((t) => Number(t.rank)));
+      let newTeamIndex = 0;
+      const result = kept.map((t) => t.customOdds
+        ? { ...t }
+        : { ...t, odds: Number(defaultOddsForRank(t.rank, next).toFixed(3)) });
+
+      for (let rank = 1; rank <= next; rank += 1) {
+        if (!usedRanks.has(rank)) {
+          const nameIndex = result.length + newTeamIndex;
+          result.push({
+            id: crypto.randomUUID(),
+            rank,
+            name: DEFAULT_TEAM_NAMES[nameIndex] || `Team ${rank}`,
+            odds: Number(defaultOddsForRank(rank, next).toFixed(3)),
+            customOdds: false,
+          });
+          newTeamIndex += 1;
         }
-        return {
-          id: crypto.randomUUID(),
-          rank: i + 1,
-          name: DEFAULT_TEAM_NAMES[i] || `Team ${i + 1}`,
-          odds: Number(defaults[i].toFixed(3)),
-          customOdds: false,
-        };
-      });
+      }
+      return result.sort((a, b) => Number(a.rank) - Number(b.rank));
     });
   }
 
   function resetOdds() {
-    const defaults = linearDefaultOdds(teams.length);
-    setTeams((current) => current.map((t, i) => ({ ...t, odds: Number(defaults[i].toFixed(3)), customOdds: false })));
+    const defaults = defaultOddsByRank(teams.length);
+    setTeams((current) => current.map((t) => ({
+      ...t,
+      odds: Number(defaults[Number(t.rank) - 1].toFixed(3)),
+      customOdds: false,
+    })));
     setNotice('Default odds restored.');
     setTimeout(() => setNotice(''), 1800);
   }
