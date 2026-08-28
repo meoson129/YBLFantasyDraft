@@ -113,6 +113,7 @@ function App() {
   const [draws, setDraws] = useState([]);
   const [remaining, setRemaining] = useState([]);
   const [draftResults, setDraftResults] = useState([]);
+  const [plannedOrder, setPlannedOrder] = useState([]);
   const [isDrawing, setIsDrawing] = useState(false);
   const [lastRoll, setLastRoll] = useState(null);
   const [notice, setNotice] = useState('');
@@ -204,12 +205,25 @@ function App() {
     setTeams((current) => current.map((t, i) => ({ ...t, name: `Team ${i + 1}` })));
   }
 
+  function buildWeightedOrder(sourceTeams) {
+    let pool = sourceTeams.map((t) => ({ ...t }));
+    const order = [];
+    while (pool.length) {
+      const pick = weightedPick(pool);
+      order.push(pick);
+      pool = pool.filter((t) => t.id !== pick.id);
+    }
+    return order;
+  }
+
   function startLottery() {
     if (!ready) {
       setNotice('Fix the configuration before starting the lottery.');
       return;
     }
     const fresh = rankedTeams.map((t) => ({ ...t }));
+    const order = buildWeightedOrder(fresh);
+    setPlannedOrder(order);
     setRemaining(fresh);
     setDraftResults([]);
     setDraws([]);
@@ -221,7 +235,14 @@ function App() {
     if (isDrawing || remaining.length === 0) return;
     setIsDrawing(true);
     const current = [...remaining];
-    const pick = weightedPick(current);
+    const orderIndex = mode === 'reverse'
+      ? plannedOrder.length - 1 - draftResults.length
+      : draftResults.length;
+    const pick = plannedOrder[orderIndex];
+    if (!pick) {
+      setIsDrawing(false);
+      return;
+    }
     const totalWeight = current.reduce((s, t) => s + (Number(t.odds) || 0), 0);
     const sample = cryptoRandom();
     const revealDelay = autoReveal ? 900 : 250;
@@ -229,9 +250,7 @@ function App() {
     setTimeout(() => {
       const selectionIndex = current.findIndex((t) => t.id === pick.id);
       const remainingAfter = current.filter((t) => t.id !== pick.id);
-      const pickNumber = mode === 'standard'
-        ? draftResults.length + 1
-        : teams.length - draftResults.length;
+      const pickNumber = orderIndex + 1;
       const result = { ...pick, pickNumber, announcementNumber: draftResults.length + 1 };
       setDraws((d) => [...d, { ...result, remainingCount: current.length }]);
       setDraftResults((d) => [...d, result]);
@@ -243,13 +262,19 @@ function App() {
 
   function revealAll() {
     if (isDrawing || remaining.length === 0) return;
-    let pool = [...remaining];
     const batch = [];
-    while (pool.length) {
-      const pick = weightedPick(pool);
-      const pickNumber = mode === 'standard' ? draftResults.length + batch.length + 1 : teams.length - (draftResults.length + batch.length);
-      batch.push({ ...pick, pickNumber, announcementNumber: draftResults.length + batch.length + 1, remainingCount: pool.length });
-      pool = pool.filter((t) => t.id !== pick.id);
+    for (let announcementIndex = 0; announcementIndex < remaining.length; announcementIndex += 1) {
+      const orderIndex = mode === 'reverse'
+        ? plannedOrder.length - 1 - (draftResults.length + announcementIndex)
+        : draftResults.length + announcementIndex;
+      const pick = plannedOrder[orderIndex];
+      if (!pick) continue;
+      batch.push({
+        ...pick,
+        pickNumber: orderIndex + 1,
+        announcementNumber: draftResults.length + announcementIndex + 1,
+        remainingCount: remaining.length - announcementIndex,
+      });
     }
     setDraws((d) => [...d, ...batch]);
     setDraftResults((d) => [...d, ...batch]);
@@ -262,6 +287,7 @@ function App() {
     setDraftResults([]);
     setDraws([]);
     setLastRoll(null);
+    setPlannedOrder([]);
     setView('setup');
   }
 
@@ -297,7 +323,7 @@ function App() {
   }
 
   const orderedResults = useMemo(() => [...draftResults].sort((a, b) => a.pickNumber - b.pickNumber), [draftResults]);
-  const nextPickLabel = mode === 'standard' ? `Pick ${draftResults.length + 1}` : `Pick ${teams.length - draftResults.length}`;
+  const nextPickLabel = mode === 'standard' ? `Pick ${draftResults.length + 1}` : `Reveal #${teams.length - draftResults.length} pick`;
 
   return (
     <div className="app-shell">
